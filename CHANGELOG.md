@@ -4,6 +4,12 @@ Fork-specific changes to OpenHop Core. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [1.10.1] - 2026-11-30
+
+### Fixed
+
+- **A failing request handler is logged as an error.** When building a reply to a REQ (status, telemetry and so on) raised, the handler sent nothing and only logged one INFO line, so clients saw a timeout with no visible cause. It now also logs at ERROR with the traceback.
+
 ## [1.7.0] - 2026-11-24
 
 ### Added

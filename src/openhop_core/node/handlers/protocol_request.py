@@ -4,6 +4,7 @@ Protocol request handler for authenticated client requests.
 Handles REQ packets and sends RESPONSE packets with requested data.
 """
 
+import logging
 import struct
 import time
 from typing import Callable, Optional
@@ -15,6 +16,8 @@ from openhop_core.protocol.packet_utils import PathUtils
 from openhop_core.protocol.region_map import apply_reply_scope
 
 from .result import HandlerResult
+
+logger = logging.getLogger(__name__)
 
 # Request type codes (matching C++ implementation)
 REQ_TYPE_GET_STATUS = 0x01
@@ -182,6 +185,9 @@ class ProtocolRequestHandler:
 
         except Exception as e:
             self.log(f"Error processing REQ: {e}")
+            # A failing request handler sends no reply, so the client only sees a
+            # timeout: make the cause visible at ERROR with its traceback.
+            logger.error("Error processing REQ: %s", e, exc_info=True)
             return HandlerResult(authenticated=for_us)
 
     def _get_clients(self, src_hash: int):

@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import struct
 import time
 from unittest.mock import AsyncMock, MagicMock
@@ -2038,6 +2039,25 @@ class TestProtocolRequestHandler:
         r4 = await handler(build_req(1001))
         assert r4.response is not None
         assert client.last_timestamp == 1001
+
+    @pytest.mark.asyncio
+    async def test_req_handler_error_is_logged_at_error_level(self, caplog):
+        """A request handler that raises sends no reply; the cause must not be silent."""
+        from openhop_core.node.handlers.protocol_request import REQ_TYPE_GET_STATUS
+
+        def broken_status(client, ts, data):
+            raise struct.error("'H' format requires 0 <= number <= 65535")
+
+        handler, client, build_req = self._req_handler_with_client(
+            request_handlers={REQ_TYPE_GET_STATUS: broken_status}
+        )
+        with caplog.at_level(logging.ERROR, logger="openhop_core.node.handlers.protocol_request"):
+            r = await handler(build_req(1000))
+
+        assert r.response is None
+        assert client.last_timestamp == 0
+        errors = [rec for rec in caplog.records if rec.levelno == logging.ERROR]
+        assert errors and "65535" in errors[0].getMessage() and errors[0].exc_info
 
     @pytest.mark.asyncio
     async def test_req_invalid_command_does_not_advance_watermark(self):
