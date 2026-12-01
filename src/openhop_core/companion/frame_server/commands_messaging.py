@@ -129,6 +129,8 @@ class _MessagingCommandsMixin:
             attempt=attempt,
             wait_for_ack=False,
             timestamp=use_timestamp,
+            # Answer once queued, as firmware does; TX runs in the background.
+            queue_only=True,
         )
         if result.success:
             self._write_sent_result(result, default_timeout_ms=TXT_MSG_TIMEOUT_HINT_MS)
@@ -165,7 +167,9 @@ class _MessagingCommandsMixin:
         if self.bridge.get_channel(channel_idx) is None:
             self._write_err(ERR_CODE_NOT_FOUND)
             return
-        ok = await self.bridge.send_channel_message(channel_idx, text, timestamp=msg_timestamp)
+        ok = await self.bridge.send_channel_message(
+            channel_idx, text, timestamp=msg_timestamp, queue_only=True
+        )
         # Firmware reports any channel-send failure as NOT_FOUND (MyMesh.cpp
         # CMD_SEND_CHANNEL_TXT_MSG), so strictly-compatible clients expect it.
         self._write_ok() if ok else self._write_err(ERR_CODE_NOT_FOUND)
@@ -246,6 +250,7 @@ class _MessagingCommandsMixin:
                 text,
                 timestamp=msg_timestamp,
                 flood_scope_key=scope_key,
+                queue_only=True,
             )
         except ValueError:
             # Already validated above; kept because the bridge owns key policy

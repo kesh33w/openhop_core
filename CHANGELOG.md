@@ -4,6 +4,10 @@ Fork-specific changes to OpenHop Core. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Changed
+
+- **Companion apps get "sent" as soon as a message is queued.** The frame server answered `CMD_SEND_TXT_MSG` and `CMD_SEND_CHANNEL_TXT_MSG` (including the scoped extension) only after the packet had been transmitted, so the app showed the message as pending through the TX delay, listen-before-talk backoff and airtime (1-3 s on the Pi). Firmware replies once the packet is in its outbound queue; the frame server now does the same and transmits in the background, in queue order (`queue_only=True` on `send_text_message` / `send_channel_message`). As on firmware, a transmit failure after that point is logged and counted (`tx_errors`) rather than reported to the app.
+
 ## [1.10.1] - 2026-11-30
 
 ### Fixed
