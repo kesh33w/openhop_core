@@ -1951,6 +1951,7 @@ async def test_cmd_send_txt_msg_threads_host_timestamp():
 
     bridge.send_text_message.assert_awaited_once()
     assert bridge.send_text_message.call_args.kwargs["timestamp"] == host_ts
+    assert bridge.send_text_message.call_args.kwargs["queue_only"] is True
 
     # Both CLI types mint a fresh timestamp (timestamp=None): firmware overrides
     # msg_timestamp with its own RTC for either before calling sendCommandData,
@@ -2718,7 +2719,9 @@ async def test_cmd_send_channel_txt_msg_paths():
     data = bytes([0, 1]) + struct.pack("<I", 1234) + b"hello"
     await server._cmd_send_channel_txt_msg(data)
     assert frames == [bytes([RESP_CODE_OK])]
-    bridge.send_channel_message.assert_awaited_once_with(1, "hello", timestamp=1234)
+    bridge.send_channel_message.assert_awaited_once_with(
+        1, "hello", timestamp=1234, queue_only=True
+    )
 
     # Non-plain txt_type is rejected before channel lookup
     frames.clear()
@@ -3948,7 +3951,7 @@ async def test_openhop_scoped_send_delegates_key_and_timestamp():
 
     assert frames == [bytes([RESP_CODE_OK])]
     bridge.send_channel_message.assert_awaited_once_with(
-        1, "hello", timestamp=1234, flood_scope_key=_EXT_KEY
+        1, "hello", timestamp=1234, flood_scope_key=_EXT_KEY, queue_only=True
     )
 
 
@@ -4051,7 +4054,7 @@ async def test_openhop_extensions_reachable_through_command_dispatch():
     assert frames[0][0] == RESP_CODE_OPENHOP_EXTENSION
     assert frames[1] == bytes([RESP_CODE_OK])
     bridge.send_channel_message.assert_awaited_once_with(
-        1, "hello", timestamp=1234, flood_scope_key=_EXT_KEY
+        1, "hello", timestamp=1234, flood_scope_key=_EXT_KEY, queue_only=True
     )
 
 
@@ -4063,7 +4066,9 @@ async def test_plain_channel_txt_send_is_unchanged_by_extensions():
     await server._cmd_send_channel_txt_msg(bytes([0, 1]) + struct.pack("<I", 1234) + b"hello")
 
     assert frames == [bytes([RESP_CODE_OK])]
-    bridge.send_channel_message.assert_awaited_once_with(1, "hello", timestamp=1234)
+    bridge.send_channel_message.assert_awaited_once_with(
+        1, "hello", timestamp=1234, queue_only=True
+    )
 
 
 @pytest.mark.asyncio

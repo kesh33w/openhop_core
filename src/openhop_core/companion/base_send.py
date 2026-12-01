@@ -400,8 +400,14 @@ class _SendOpsMixin:
         attempt: int = 1,
         wait_for_ack: bool = True,
         timestamp: Optional[int] = None,
+        *,
+        queue_only: bool = False,
     ) -> SentResult:
         """Send a direct text message to a contact.
+
+        ``queue_only=True`` (only meaningful with ``wait_for_ack=False``)
+        returns as soon as the packet is built and queued, and transmits it in
+        the background; see :meth:`_send_queued`.
 
         When wait_for_ack is True (default), blocks until ACK or timeout.
         When wait_for_ack is False, returns as soon as the packet is handed off;
@@ -474,11 +480,15 @@ class _SendOpsMixin:
                     timeout_ms=None,
                     packet_hash=packet_hash,
                 )
-            success = await self._send_packet(pkt, wait_for_ack=False)
-            if success:
-                self.stats.record_tx(is_flood=is_flood)
+            if queue_only:
+                self._send_queued(pkt, is_flood=is_flood, label="text message")
+                success = True
             else:
-                self.stats.record_tx_error()
+                success = await self._send_packet(pkt, wait_for_ack=False)
+                if success:
+                    self.stats.record_tx(is_flood=is_flood)
+                else:
+                    self.stats.record_tx_error()
             return SentResult(
                 success=success,
                 is_flood=is_flood,
@@ -498,8 +508,12 @@ class _SendOpsMixin:
         timestamp: Optional[int] = None,
         *,
         flood_scope_key: Optional[bytes] = None,
+        queue_only: bool = False,
     ) -> SentResult:
         """Send a message to a channel.
+
+        ``queue_only=True`` returns as soon as the packet is built and queued,
+        and transmits it in the background; see :meth:`_send_queued`.
 
         ``flood_scope_key`` overrides the flood scope for this one message. With
         ``None`` (the default) the node's own resolution applies, unchanged:
@@ -555,6 +569,9 @@ class _SendOpsMixin:
                 "message_sent",
                 SentMessageEvent(text, timestamp, channel_idx=channel_idx, packet_hash=packet_hash),
             )
+            if queue_only:
+                self._send_queued(pkt, is_flood=True, label="channel message")
+                return SentResult(success=True, is_flood=True, packet_hash=packet_hash)
             success = await self._send_packet(pkt, wait_for_ack=False)
             if success:
                 self.stats.record_tx(is_flood=True)
@@ -565,6 +582,38 @@ class _SendOpsMixin:
             logger.error("Error sending channel message: %s", e)
             self.stats.record_tx_error()
             return SentResult(success=False)
+
+    def _send_queued(self, pkt: Packet, *, is_flood: bool, label: str) -> asyncio.Task:
+        """Transmit ``pkt`` in the background, in the order sends were queued.
+
+        Firmware answers CMD_SEND_TXT_MSG / CMD_SEND_CHANNEL_TXT_MSG as soon as
+        the packet is in its outbound queue (MyMesh.cpp sendFlood/sendDirect
+        only enqueue), so the app is not kept waiting for the TX delay, LBT
+        backoff and airtime. A transport failure after that point is logged and
+        counted, as firmware does, rather than reported to the client.
+
+        The lock keeps queued sends in FIFO order: tasks start in creation
+        order, take the lock as their first await, and asyncio.Lock wakes
+        waiters first-in first-out.
+        """
+        lock = getattr(self, "_queued_send_lock", None)
+        if lock is None:
+            lock = self._queued_send_lock = asyncio.Lock()
+
+        async def _run() -> None:
+            async with lock:
+                try:
+                    success = await self._send_packet(pkt, wait_for_ack=False)
+                except Exception as e:
+                    logger.error("Queued %s send failed: %s", label, e)
+                    success = False
+            if success:
+                self.stats.record_tx(is_flood=is_flood)
+            else:
+                logger.warning("Queued %s was not transmitted", label)
+                self.stats.record_tx_error()
+
+        return self._spawn_background_task(_run(), f"queued {label} send")
 
     async def send_channel_data(
         self,

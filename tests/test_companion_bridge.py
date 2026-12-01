@@ -497,6 +497,54 @@ class TestCompanionBridgeSendAndShare:
         key = b"\x22" * 16 + b"\x00" * 16
         assert CryptoUtils.mac_then_decrypt(key[:16], key, bytes(pkt.payload)[1:])
 
+    async def test_queue_only_sends_return_before_transmit_and_keep_order(self):
+        release = asyncio.Event()
+        order: list[bytes] = []
+
+        async def slow_injector(pkt: Packet, **_kwargs) -> bool:
+            await release.wait()
+            order.append(pkt.calculate_packet_hash())
+            return True
+
+        bridge = CompanionBridge(LocalIdentity(), slow_injector)
+        contact = _make_peer_contact("Alice")
+        bridge.contacts.add(contact)
+        assert bridge.set_channel(0, "Public", b"\x11" * 16)
+
+        # Both return while the transport is still blocked (firmware answers
+        # once the packet is queued, not once it is on the air).
+        grp = await asyncio.wait_for(
+            bridge.send_channel_message(0, "first", queue_only=True), timeout=1
+        )
+        dm = await asyncio.wait_for(
+            bridge.send_text_message(
+                contact.public_key, "second", wait_for_ack=False, queue_only=True
+            ),
+            timeout=1,
+        )
+        assert grp.success and dm.success and dm.expected_ack
+        assert order == []
+
+        release.set()
+        for _ in range(10):
+            await asyncio.sleep(0)
+        assert order == [grp.packet_hash, dm.packet_hash]
+        assert bridge.stats.packets.flood_tx == 1 + (1 if dm.is_flood else 0)
+
+    async def test_queue_only_transport_failure_is_counted_not_raised(self):
+        async def failing_injector(pkt: Packet, **_kwargs) -> bool:
+            raise RuntimeError("radio gone")
+
+        bridge = CompanionBridge(LocalIdentity(), failing_injector)
+        assert bridge.set_channel(0, "Public", b"\x11" * 16)
+
+        result = await bridge.send_channel_message(0, "hi", queue_only=True)
+        assert result.success
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert bridge.stats.packets.tx_errors == 1
+        assert bridge.stats.packets.flood_tx == 0
+
     async def test_peer_with_matching_display_name_is_queued(self):
         """Group traffic has no sender identity, so a matching name is still inbound."""
         bridge = CompanionBridge(LocalIdentity(), MockPacketInjector(), node_name="Twin")
